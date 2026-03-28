@@ -1,5 +1,7 @@
 # RFC 5545 VEVENT Property Dependency Graph
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.19299690.svg)](https://doi.org/10.5281/zenodo.19299690)
+
 A formal, machine-readable specification of inter-property dependencies for iCalendar VEVENT components, extracted from RFC 5545, RFC 7986, RFC 5546, RFC 6047, and RFC 6638.
 
 ## Why
@@ -117,11 +119,12 @@ Edge corrections and new properties should include:
 If you use this graph in academic work:
 
 ```bibtex
-@misc{ical-dependency-graph-2026,
-  title = {RFC 5545 VEVENT Property Dependency Graph},
-  author = {{iCalDAV}},
+@misc{kashyap2026ical,
+  title = {Formalizing Implicit Property Dependencies in {RFC} 5545: Toward Safe Property-Level Calendar Synchronization},
+  author = {Kashyap, Ravi},
   year = {2026},
-  url = {https://github.com/iCalDAV/ical-dependency-graph},
-  note = {Machine-readable specification of inter-property dependencies for iCalendar VEVENT components}
+  doi = {10.5281/zenodo.19299690},
+  url = {https://doi.org/10.5281/zenodo.19299690},
+  note = {Preprint. Repository: https://github.com/iCalDAV/ical-dependency-graph}
 }
 ```
