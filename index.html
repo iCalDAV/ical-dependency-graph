@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Hidden Dependency Graph in RFC 5545</title>
+    <meta name="description" content="RFC 5545 has ~20 inter-property dependencies buried in prose. We extracted them into a machine-readable graph. 25 bugs across 17 projects trace to these missing rules.">
+    <meta name="author" content="Ravi Kashyap">
+
+    <!-- Canonical -->
+    <link rel="canonical" href="https://icaldav.github.io/ical-dependency-graph/">
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="article">
+    <meta property="og:url" content="https://icaldav.github.io/ical-dependency-graph/">
+    <meta property="og:title" content="The Hidden Dependency Graph in RFC 5545">
+    <meta property="og:description" content="RFC 5545 has ~20 inter-property dependencies buried in prose. We extracted them into a machine-readable graph. 25 bugs across 17 projects trace to these missing rules.">
+    <meta property="og:site_name" content="iCalDAV">
+    <meta property="article:published_time" content="2026-03-28">
+    <meta property="article:author" content="Ravi Kashyap">
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="The Hidden Dependency Graph in RFC 5545">
+    <meta name="twitter:description" content="RFC 5545 has ~20 inter-property dependencies buried in prose. We extracted them into a machine-readable graph.">
+
+    <!-- Structured Data -->
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "TechArticle",
+        "headline": "The Hidden Dependency Graph in RFC 5545",
+        "author": {
+            "@type": "Person",
+            "name": "Ravi Kashyap"
+        },
+        "datePublished": "2026-03-28",
+        "description": "RFC 5545 has ~20 inter-property dependencies buried in prose across six RFCs. We extracted them into a machine-readable YAML/JSON graph with 27 properties, 20 edges, and a merge safety classification.",
+        "url": "https://icaldav.github.io/ical-dependency-graph/",
+        "publisher": {
+            "@type": "Organization",
+            "name": "iCalDAV",
+            "url": "https://github.com/iCalDAV"
+        }
+    }
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-dark: #1C1C1E;
+            --bg-code: #12121a;
+            --text-primary: #ffffff;
+            --text-secondary: rgba(255, 255, 255, 0.75);
+            --text-muted: rgba(255, 255, 255, 0.4);
+            --accent: #4D96FF;
+            --teal: #6BCB77;
+            --coral: #FF6B6B;
+            --border: rgba(255, 255, 255, 0.1);
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        html { scroll-behavior: smooth; }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--bg-dark);
+            color: var(--text-secondary);
+            line-height: 1.75;
+            font-size: 1.05rem;
+        }
+
+        a { color: var(--accent); text-decoration: none; }
+        a:hover { text-decoration: underline; }
+
+        /* Nav */
+        nav {
+            position: fixed;
+            top: 0; left: 0; right: 0;
+            padding: 1rem 2rem;
+            background: rgba(10, 10, 15, 0.92);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border-bottom: 1px solid var(--border);
+            z-index: 100;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .logo {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            font-weight: 700;
+            font-size: 1.1rem;
+            color: var(--text-primary);
+            text-decoration: none;
+        }
+
+        .nav-links { display: flex; gap: 1.75rem; }
+
+        .nav-links a {
+            color: var(--text-secondary);
+            font-size: 0.88rem;
+            font-weight: 500;
+            text-decoration: none;
+            transition: color 0.2s;
+        }
+
+        .nav-links a:hover { color: var(--text-primary); text-decoration: none; }
+
+        /* Article */
+        article {
+            max-width: 720px;
+            margin: 0 auto;
+            padding: 7rem 2rem 4rem;
+        }
+
+        .article-meta {
+            font-size: 0.88rem;
+            color: var(--text-muted);
+            margin-bottom: 0.5rem;
+        }
+
+        h1 {
+            font-size: clamp(1.8rem, 5vw, 2.5rem);
+            font-weight: 700;
+            color: var(--text-primary);
+            line-height: 1.2;
+            margin-bottom: 2rem;
+        }
+
+        h2 {
+            font-size: 1.4rem;
+            font-weight: 600;
+            color: var(--text-primary);
+            margin-top: 3rem;
+            margin-bottom: 1rem;
+        }
+
+        p { margin-bottom: 1.25rem; }
+
+        strong { color: var(--text-primary); font-weight: 600; }
+
+        /* Code */
+        code {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.88em;
+            background: rgba(77, 150, 255, 0.1);
+            color: var(--accent);
+            padding: 0.15rem 0.4rem;
+            border-radius: 4px;
+        }
+
+        pre {
+            background: var(--bg-code);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 1.25rem 1.5rem;
+            overflow-x: auto;
+            margin-bottom: 1.5rem;
+            line-height: 1.55;
+        }
+
+        pre code {
+            background: none;
+            color: var(--text-secondary);
+            padding: 0;
+            font-size: 0.85rem;
+        }
+
+        .code-comment { color: var(--text-muted); }
+        .code-string { color: #a5d6ff; }
+        .code-keyword { color: #ff79c6; }
+
+        /* Lists */
+        ul, ol {
+            margin-bottom: 1.25rem;
+            padding-left: 1.5rem;
+        }
+
+        li { margin-bottom: 0.4rem; }
+
+        /* Tables */
+        .table-wrap {
+            overflow-x: auto;
+            margin-bottom: 1.5rem;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            overflow: hidden;
+            font-size: 0.92rem;
+        }
+
+        th, td {
+            padding: 0.75rem 1rem;
+            text-align: left;
+            border-bottom: 1px solid var(--border);
+        }
+
+        th {
+            background: rgba(255, 255, 255, 0.03);
+            color: var(--text-muted);
+            font-weight: 600;
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        tr:last-child td { border-bottom: none; }
+
+        td code {
+            font-size: 0.82rem;
+        }
+
+        /* Callout */
+        .callout {
+            background: rgba(77, 150, 255, 0.06);
+            border-left: 3px solid var(--accent);
+            padding: 1rem 1.25rem;
+            border-radius: 0 8px 8px 0;
+            margin-bottom: 1.5rem;
+            font-size: 0.95rem;
+        }
+
+        /* Links section */
+        .links-section {
+            margin-top: 3rem;
+            padding-top: 2rem;
+            border-top: 1px solid var(--border);
+        }
+
+        .links-section ul {
+            list-style: none;
+            padding-left: 0;
+        }
+
+        .links-section li {
+            margin-bottom: 0.6rem;
+        }
+
+        /* Footer */
+        footer {
+            max-width: 720px;
+            margin: 0 auto;
+            padding: 2rem 2rem 4rem;
+            text-align: center;
+            color: var(--text-muted);
+            font-size: 0.85rem;
+            border-top: 1px solid var(--border);
+        }
+
+        footer a { color: var(--text-muted); }
+        footer a:hover { color: var(--text-secondary); }
+
+        /* Responsive */
+        @media (max-width: 768px) {
+            nav { padding: 1rem 1.25rem; }
+            .nav-links { gap: 1.25rem; }
+            article { padding: 6rem 1.25rem 3rem; }
+            pre { padding: 1rem; }
+            pre code { font-size: 0.8rem; }
+        }
+
+        @media (max-width: 480px) {
+            .nav-links { gap: 1rem; font-size: 0.82rem; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            html { scroll-behavior: auto; }
+            * { transition: none !important; }
+        }
+    </style>
+</head>
+<body>
+    <nav>
+        <a href="https://icaldav.github.io" class="logo">iCalDAV</a>
+        <div class="nav-links">
+            <a href="https://github.com/iCalDAV/ical-dependency-graph">Repository</a>
+            <a href="https://doi.org/10.5281/zenodo.19299690">Preprint</a>
+            <a href="https://github.com/iCalDAV/iCalDAV">Library</a>
+        </div>
+    </nav>
+
+    <article>
+        <p class="article-meta">March 28, 2026 &middot; Ravi Kashyap</p>
+        <h1>The Hidden Dependency Graph in RFC 5545</h1>
+
+        <p>
+            I kept finding the same bug.
+        </p>
+
+        <p>
+            An all-day recurring event has an exception. The EXDATE gets written as a
+            bare date (<code>20250429</code>), but DTSTART is a datetime
+            (<code>20250429T090000Z</code>). Types don't match. The exception silently
+            stops working. Someone misses a meeting. RFC 5545 section 3.8.5.1 says the
+            EXDATE value type "MUST be the same" as DTSTART. One paragraph in a
+            170-page spec.
+        </p>
+
+        <p>
+            Nextcloud had this bug. Fossify had it. FullCalendar, sabre/vobject,
+            ical4j, python-recurring-ical-events. Seven projects across eight
+            languages. That's not seven independent mistakes. That's a spec that buries
+            critical rules in prose nobody reads end to end.
+        </p>
+
+        <p>
+            The EXDATE type rule is one of roughly 20 inter-property dependencies
+            scattered across RFC 5545 and its companion RFCs. Change DTSTART and you
+            might invalidate your RRULE expansion, break EXDATE type matching, shift
+            VALARM trigger offsets, orphan RECURRENCE-ID references in exception
+            instances. None of these relationships are formalized anywhere. They live
+            in prose, spread across six documents, and every implementer rediscovers
+            them the hard way.
+        </p>
+
+        <p>
+            So I extracted them into a
+            <a href="https://github.com/iCalDAV/ical-dependency-graph">dependency
+            graph</a>: 27 VEVENT properties, 20 edges, 6 edge types. YAML and JSON,
+            CC BY 4.0.
+        </p>
+
+        <h2>Edge types</h2>
+
+        <div class="table-wrap">
+        <table>
+            <thead>
+                <tr><th>Edge Type</th><th>Meaning</th><th>Example</th></tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><code>depends_on</code></td>
+                    <td>Changing A makes B's interpretation stale</td>
+                    <td>RRULE depends on DTSTART for expansion</td>
+                </tr>
+                <tr>
+                    <td><code>type_consistency</code></td>
+                    <td>A and B must use the same value type</td>
+                    <td>EXDATE and DTSTART: both DATE or both DATE-TIME</td>
+                </tr>
+                <tr>
+                    <td><code>requires</code></td>
+                    <td>A without B is a protocol violation</td>
+                    <td>ATTENDEE requires ORGANIZER</td>
+                </tr>
+                <tr>
+                    <td><code>mutually_exclusive_with</code></td>
+                    <td>A and B cannot both be present</td>
+                    <td>DTEND and DURATION</td>
+                </tr>
+                <tr>
+                    <td><code>derived_from</code></td>
+                    <td>B was computed from A at creation time</td>
+                    <td>RECURRENCE-ID derived from the original DTSTART</td>
+                </tr>
+                <tr>
+                    <td><code>computes_with</code></td>
+                    <td>A and B are used together in computation</td>
+                    <td>DTSTART + DURATION gives the implied end</td>
+                </tr>
+            </tbody>
+        </table>
+        </div>
+
+        <p>
+            Each edge also has a strength. <code>must</code> = protocol error if
+            violated. <code>should</code> = suboptimal but conformant.
+            <code>advisory</code> and <code>informational</code> are for warnings
+            and annotations.
+        </p>
+
+        <h2>Why three-way merge doesn't solve this</h2>
+
+        <p>
+            Field-level three-way merge is a solved problem for independent fields.
+            Calendar properties are not independent fields.
+        </p>
+
+        <p>
+            Local changes DTSTART from DATE-TIME to DATE. Remote adds an EXDATE with
+            a DATE-TIME value. A field-level merge keeps both. Now you have an invalid
+            event: EXDATE type no longer matches DTSTART. A merge engine that doesn't
+            know about the <code>type_consistency</code> edge between these two
+            properties will happily produce garbage.
+        </p>
+
+        <p>
+            I classified all 27 properties into five merge safety categories:
+        </p>
+
+        <div class="table-wrap">
+        <table>
+            <thead>
+                <tr><th>Category</th><th>Count</th><th>Properties</th><th>Rule</th></tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><strong>safe</strong></td>
+                    <td>11</td>
+                    <td>SUMMARY, DESCRIPTION, LOCATION, URL, GEO, PRIORITY, CATEGORIES, COLOR, CLASS, TRANSP, STATUS</td>
+                    <td>No cross-property dependencies. Merge independently.</td>
+                </tr>
+                <tr>
+                    <td><strong>dependent</strong></td>
+                    <td>7</td>
+                    <td>DTSTART, DTEND, DURATION, RRULE, EXDATE, RDATE, VALARM</td>
+                    <td>Mergeable if the dependency graph validates.</td>
+                </tr>
+                <tr>
+                    <td><strong>scheduling</strong></td>
+                    <td>3</td>
+                    <td>ATTENDEE, ORGANIZER, REQUEST-STATUS</td>
+                    <td>Triggers iTIP (RFC 6638). Can't auto-merge. Falls back to <code>dependent</code> on servers without scheduling support.</td>
+                </tr>
+                <tr>
+                    <td><strong>immutable</strong></td>
+                    <td>3</td>
+                    <td>UID, CREATED, RECURRENCE-ID</td>
+                    <td>Set once. Never changed.</td>
+                </tr>
+                <tr>
+                    <td><strong>always_update</strong></td>
+                    <td>3</td>
+                    <td>SEQUENCE, DTSTAMP, LAST-MODIFIED</td>
+                    <td>Auto-set on every edit.</td>
+                </tr>
+            </tbody>
+        </table>
+        </div>
+
+        <p>
+            Two clients change SUMMARY and LOCATION respectively? Both safe, keep both.
+            One changes DTSTART while the other adds an EXDATE? Both dependent. Check
+            the graph: if the types still match after the DTSTART change, the merge
+            holds. If not, flag a conflict.
+        </p>
+
+        <h2>The SEQUENCE trap</h2>
+
+        <p>
+            This one is my favorite.
+        </p>
+
+        <p>
+            SEQUENCE: increment it when you make a "significant" change. Sounds
+            straightforward. RFC 5546 defines "significant" as changes to start time,
+            end time, duration, recurrence, or organizer. Most implementations skip
+            that nuance and just increment on every save.
+        </p>
+
+        <p>
+            <a href="https://github.com/aluxnimm/outlookcaldavsynchronizer/issues/463">Outlook
+            CalDAV Sync issue #463</a> shows what happens next. Two clients syncing
+            the same event. Each save bumps SEQUENCE, which updates DTSTAMP, which
+            triggers a re-upload, which the other client sees as a change, which bumps
+            SEQUENCE again. It hit 743 before someone noticed.
+        </p>
+
+        <p>The correct merge rule has three cases:</p>
+
+        <ul>
+            <li>Only one side changed significant properties: keep that side's SEQUENCE.</li>
+            <li>Both sides changed significant properties: <code>max(local, remote) + 1</code>.</li>
+            <li>Neither did: <code>max(local, remote)</code>.</li>
+        </ul>
+
+        <p>
+            But you need to know which properties count as "significant" to apply this.
+            Which means you need the dependency graph.
+        </p>
+
+        <h2>25 bugs, 17 projects</h2>
+
+        <p>
+            I cataloged 25 bugs across 17 projects in 8 languages (JavaScript, Python,
+            C, Java, PHP, Kotlin, C#, Vala) where the root cause traces to a violated
+            property dependency. Two rules account for more than half: RRULE depends on
+            DTSTART (6 bugs, oldest from 2013) and EXDATE type must match DTSTART
+            (7 bugs).
+        </p>
+
+        <p>
+            These aren't hobby projects. Nextcloud, Home Assistant, Thunderbird (via
+            ical.js), GNOME Calendar (via libical), Cyrus IMAP. They keep showing up
+            because every library rediscovers each rule by reading RFC prose
+            independently. A shared, machine-readable list of these rules would have
+            caught most of them at parse time.
+        </p>
+
+        <div class="callout">
+            Full bug catalog with links to every issue:
+            <a href="https://github.com/iCalDAV/ical-dependency-graph/blob/main/RFC5545_DEPENDENCY_GRAPH.md#evidence-bugs-from-property-dependency-violations">RFC5545_DEPENDENCY_GRAPH.md</a>.
+        </div>
+
+        <h2>Try it</h2>
+
+        <pre><code><span class="code-keyword">import</span> yaml
+
+<span class="code-keyword">with</span> open(<span class="code-string">'rfc5545-deps.yaml'</span>) <span class="code-keyword">as</span> f:
+    graph = yaml.safe_load(f)
+
+<span class="code-comment"># What does RRULE depend on?</span>
+<span class="code-keyword">for</span> edge <span class="code-keyword">in</span> graph[<span class="code-string">'properties'</span>][<span class="code-string">'RRULE'</span>][<span class="code-string">'depends_on'</span>]:
+    print(f<span class="code-string">"RRULE -> {edge['target']} ({edge['strength']})"</span>)
+<span class="code-comment"># RRULE -> DTSTART (must)</span>
+
+<span class="code-comment"># Can SUMMARY be independently merged?</span>
+print(graph[<span class="code-string">'properties'</span>][<span class="code-string">'SUMMARY'</span>][<span class="code-string">'merge_safety'</span>])
+<span class="code-comment"># "safe"</span>
+
+<span class="code-comment"># What about EXDATE?</span>
+print(graph[<span class="code-string">'properties'</span>][<span class="code-string">'EXDATE'</span>][<span class="code-string">'merge_safety'</span>])
+<span class="code-comment"># "dependent"</span></code></pre>
+
+        <p>
+            There's a JSON equivalent for languages where YAML parsing is unreliable.
+            Both files are structurally identical. Fields prefixed with <code>_</code>
+            are non-normative annotations.
+        </p>
+
+        <h2>Scope</h2>
+
+        <p>
+            This is a specification, not a library. It tells you which properties
+            depend on which and whether concurrent edits can be safely combined.
+            It doesn't implement the merge itself.
+        </p>
+
+        <p>
+            VEVENT only. VTODO and VJOURNAL have different dependency structures
+            (the Tasks draft, for instance, drops the requirement that VTODO DURATION
+            needs DTSTART). A reference parser and test suite are planned. The graph
+            was manually extracted from six RFCs and cross-checked against the text,
+            but hasn't had a second independent extractor verify it. If you spot an
+            error or a missing edge,
+            <a href="https://github.com/iCalDAV/ical-dependency-graph/issues">open an issue</a>.
+        </p>
+
+        <div class="links-section">
+            <h2>Links</h2>
+            <ul>
+                <li><a href="https://github.com/iCalDAV/ical-dependency-graph">GitHub repository</a> (YAML, JSON, full paper)</li>
+                <li><a href="https://doi.org/10.5281/zenodo.19299690">Zenodo preprint</a> (DOI: 10.5281/zenodo.19299690, CC BY 4.0)</li>
+                <li><a href="https://github.com/iCalDAV/ical-dependency-graph/blob/main/RFC5545_DEPENDENCY_GRAPH.md">Full paper</a> with evidence catalog, related work, and design notes</li>
+            </ul>
+        </div>
+    </article>
+
+    <footer>
+        <a href="https://github.com/iCalDAV">iCalDAV</a> &middot;
+        <a href="https://icaldav.github.io">Library</a> &middot;
+        CC BY 4.0
+    </footer>
+</body>
+</html>
