@@ -1,0 +1,369 @@
+# rfc5545-deps.yaml
+#
+# RFC 5545 VEVENT Property Dependency Graph
+# Formal specification of inter-property dependencies for iCalendar VEVENT components.
+#
+# Source: RFC5545_DEPENDENCY_GRAPH.md (companion document with prose rationale,
+#         merge safety classification, evidence catalog, and related work)
+#
+# License: CC-BY-4.0
+# Repository: https://github.com/iCalDAV/ical-dependency-graph
+
+version: "1.0"
+scope: VEVENT  # VTODO and VJOURNAL have different dependency structures
+
+spec_references:
+  - "RFC 5545 (iCalendar)"
+  - "RFC 7986 (iCalendar Extensions)"
+  - "RFC 5546 (iTIP)"
+  - "RFC 6047 (iMIP)"
+  - "RFC 6638 (CalDAV Scheduling)"
+
+# --- Edge types ---
+# All inter-property edges use {target, strength} object format.
+#
+# depends_on:             B's interpretation requires A. Changing A makes B's cached
+#                         result stale, but B's stored value is still syntactically valid.
+# derived_from:           B's value was computed from A at creation time. A can change
+#                         afterward without requiring B to update.
+# requires:               A requires B to be present. A without B is a protocol violation.
+# mutually_exclusive_with: A and B MUST NOT both be present.
+# type_consistency:       A and B must use the same value type (DATE or DATE-TIME).
+# computes_with:          A and B are used together in computation. Neither needs updating
+#                         when the other changes.
+#
+# Convention: type_consistency edges are listed on the property whose type is authoritative
+# (typically DTSTART). The relationship is symmetric — DTSTART type_consistency EXDATE
+# implies EXDATE type_consistency DTSTART — but the edge is listed only once to avoid
+# redundancy. Consumers should treat type_consistency as bidirectional.
+#
+# Note: VALARM is a sub-component, not a property. Its edges are modeled here for
+# merge safety purposes, but a full VALARM merge requires set-level comparison of
+# sub-components (add/remove/modify individual alarms), not scalar property diffing.
+#
+# Note: Multi-valued properties (EXDATE, RDATE, CATEGORIES, ATTENDEE) hold sets of
+# values. Merging them requires set-level operations (union, intersection, or conflict
+# detection), not scalar replacement. The cardinality and merge_op fields capture this.
+#
+# --- Strength ---
+# must:          RFC MUST/MUST NOT. Violation is a protocol error.
+# should:        RFC SHOULD/SHOULD NOT. Violation is suboptimal but conformant.
+# advisory:      Not a conformance requirement. Useful for warnings.
+# informational: Documents a relationship. No conformance or warning implication.
+#
+# --- merge_safety ---
+# safe:          No cross-property dependencies. Independent merge is always valid.
+# dependent:     Can be merged if graph validation passes.
+# scheduling:    Requires iTIP workflow (RFC 6638). Cannot be auto-merged.
+#                On servers without RFC 6638, see scheduling_fallback.
+# immutable:     Set once within a VEVENT instance. Never changed afterward.
+# always_update: Automatically set on any edit. Not user-controlled.
+#
+# --- cardinality ---
+# scalar:  Single value. Concurrent edits conflict (last-writer-wins or manual).
+# set:     Multiple values. merge_op determines how concurrent edits combine.
+#
+# --- merge_op (only for cardinality: set) ---
+# union:    Merge by taking the union of both sides. Safe for additive changes.
+#           CAUTION: EXDATE union requires checking for exception VEVENTs on the
+#           same date (cross-VEVENT interaction). See EXDATE comments below.
+# conflict: Concurrent set modifications require manual resolution.
+#
+# --- merge_advisory (optional, free text) ---
+# Warnings about user-intent conflicts that are not protocol violations but
+# are likely to produce semantically undesirable results. A merge engine
+# SHOULD surface these as manual-resolution candidates.
+#
+# --- cross_vevent (optional, boolean) ---
+# true:     The edge crosses VEVENT boundaries within a UID group. The source
+#           property is on an exception VEVENT; the target is on the master VEVENT
+#           (or vice versa). A merge engine MUST resolve these edges across the
+#           full set of VEVENTs sharing a UID, not within a single VEVENT.
+#           Currently applies to: RECURRENCE-ID → RRULE, RECURRENCE-ID → RDATE,
+#           RECURRENCE-ID → DTSTART, and the EXDATE↔RECURRENCE-ID interaction.
+#
+# --- Vendor extensions ---
+# X-properties (vendor extensions) are not modeled. Implementors may add
+# extension-specific edges following the same format. For example:
+#   X-APPLE-DEFAULT-ALARM:
+#     cardinality: scalar
+#     depends_on:
+#       - target: VALARM
+#         strength: advisory
+#     merge_safety: safe
+
+properties:
+  # --- Identity and lifecycle (immutable) ---
+
+  UID:
+    cardinality: scalar
+    # UID identifies the event. Two VEVENTs with the same UID are candidates for
+    # merge; two VEVENTs with different UIDs are distinct events. UID is the
+    # precondition for the entire merge operation.
+    merge_safety: immutable  # §3.8.4.7: MUST NOT change after initial creation
+
+  CREATED:
+    cardinality: scalar
+    merge_safety: immutable  # §3.8.7.1: set at creation, never updated
+
+  # --- Properties with inter-property dependencies ---
+
+  DTSTART:
+    cardinality: scalar
+    type_consistency:
+      - target: DTEND
+        strength: must     # §3.6.1
+      - target: EXDATE
+        strength: must     # §3.8.5.1
+      - target: RDATE
+        strength: must     # §3.8.5.2
+      - target: UNTIL
+        strength: must     # §3.3.10
+    computes_with:
+      - target: DURATION
+        strength: informational  # DTSTART + DURATION implies DTEND; DURATION stays unchanged
+    merge_safety: dependent
+
+  DTEND:
+    cardinality: scalar
+    mutually_exclusive_with:
+      - target: DURATION
+        strength: must     # §3.6.1
+    type_consistency:
+      - target: DTSTART
+        strength: must
+    merge_safety: dependent
+
+  DURATION:
+    cardinality: scalar
+    mutually_exclusive_with:
+      - target: DTEND
+        strength: must     # §3.6.1
+    depends_on:
+      - target: DTSTART
+        strength: must     # §3.8.2.5: if DTSTART is DATE, DURATION must be dur-day or
+                           # dur-week (P1D, P2W), not time granularity (PT1H, PT30M).
+    merge_safety: dependent
+
+  RRULE:
+    cardinality: scalar    # RFC 5545 §3.6.1 says SHOULD NOT occur more than once (not
+                           # MUST NOT). Multiple RRULEs are conformant but rare. This graph
+                           # models the common single-RRULE case. Implementations encountering
+                           # multiple RRULEs should treat them as a set with union semantics
+                           # (§3.8.5: recurrence set is the union of all RRULE expansions).
+    depends_on:
+      - target: DTSTART
+        strength: must     # §3.8.5.3: expansion uses DTSTART for BY* rules
+    internal_constraints:   # Within RRULE value, not inter-property edges. This field is
+                           # specific to RRULE and captures intra-value mutual exclusivity
+                           # that cannot be expressed as inter-property edges.
+      - params: [COUNT, UNTIL]
+        rule: mutually_exclusive
+        strength: must     # §3.3.10: MUST NOT both appear in same recur value
+    merge_safety: dependent
+
+  EXDATE:
+    cardinality: set
+    merge_op: union        # Additive ONLY when no exception VEVENT exists for the same
+                           # date. MUST check for corresponding exception VEVENTs before
+                           # applying union. If local adds an EXDATE and remote creates an
+                           # exception VEVENT (RECURRENCE-ID) for the same occurrence, union
+                           # produces conflicting signals: the occurrence is both excluded
+                           # and replaced. Most implementations let the exception win
+                           # (RECURRENCE-ID overrides EXDATE), but this is implementation-
+                           # specific. A merge engine MUST check for corresponding exception
+                           # VEVENTs before applying union.
+    depends_on:
+      - target: RRULE
+        strength: advisory # Authors' interpretation: an EXDATE for a date not in the
+                           # recurrence set is a no-op, not a violation (§3.8.5.1 says
+                           # "limits the recurrence set" but does not address no-ops
+                           # explicitly). Useful as a warning after RRULE changes.
+    type_consistency:
+      - target: DTSTART
+        strength: must     # §3.8.5.1
+    merge_safety: dependent
+
+  RDATE:
+    cardinality: set
+    merge_op: union        # Adding recurrence dates is additive. Note: if local adds an
+                           # RDATE and remote concurrently adds an EXDATE for the same date,
+                           # union of both produces a structurally valid result (§3.8.5:
+                           # recurrence set = (RRULE ∪ RDATE) - EXDATE, so EXDATE wins),
+                           # but the RDATE-adding user's intent is silently overridden.
+                           # A merge engine MAY surface this as a warning.
+    # RDATE is independent of RRULE. The recurrence set is the union of RRULE and RDATE
+    # expansions (§3.8.5). Overlap is allowed; deduplication is a consumer concern.
+    type_consistency:
+      - target: DTSTART
+        strength: must     # §3.8.5.2
+    merge_safety: dependent
+
+  VALARM:
+    cardinality: set       # A VEVENT may contain multiple VALARMs
+    merge_op: conflict     # Set-level merge of sub-components; not a simple union
+    depends_on:
+      - target: DTSTART
+        strength: must     # §3.8.6.3: RELATED=START (default) triggers offset from DTSTART.
+                           # Conditional: only alarms where RELATED=START or RELATED absent.
+      - target: DTEND
+        strength: must     # §3.8.6.3: RELATED=END triggers offset from DTEND.
+                           # Conditional: only alarms where RELATED=END.
+      - target: DURATION
+        strength: must     # §3.8.6.3: when DTEND is absent, RELATED=END uses the effective
+                           # end (DTSTART+DURATION). Conditional: only when RELATED=END and
+                           # DTEND is absent.
+    # Design note: The YAML format deliberately omits conditional edge syntax. Adding a
+    # `condition` field would increase schema complexity for a single use case (VALARM
+    # TRIGGER). Instead, a merge engine should inspect each VALARM's TRIGGER RELATED
+    # parameter to determine which dependency applies. Unconditionally flagging all
+    # VALARMs when DTEND changes produces false positive conflicts for RELATED=START
+    # alarms (and vice versa).
+    merge_safety: dependent
+
+  RECURRENCE-ID:
+    cardinality: scalar
+    cross_vevent: true       # RECURRENCE-ID lives on an exception VEVENT; RRULE and RDATE
+                             # live on the master VEVENT. The merge engine must operate on
+                             # the full UID group (all VEVENTs sharing a UID).
+    derived_from:
+      - target: DTSTART
+        strength: informational  # Value was computed from the original DTSTART at exception
+                                 # creation time. Changing master DTSTART does not require
+                                 # updating RECURRENCE-ID; it still identifies the same
+                                 # original occurrence slot.
+        cross_vevent: true       # DTSTART is on the master VEVENT.
+    depends_on:
+      - target: RRULE
+        strength: must     # §3.8.4.4: value MUST be an instance in the recurrence set.
+                           # If RRULE changes such that this RECURRENCE-ID no longer
+                           # matches an instance, the exception is semantically orphaned.
+                           # Since RECURRENCE-ID is immutable, the only action is to flag
+                           # the violation, not attempt in-place repair.
+        cross_vevent: true # RRULE is on the master VEVENT.
+      - target: RDATE
+        strength: must     # Same §3.8.4.4 constraint; recurrence set includes RDATE
+                           # (§3.8.5). Removing an RDATE orphans any RECURRENCE-ID that
+                           # referenced that occurrence.
+        cross_vevent: true # RDATE is on the master VEVENT.
+    # Note: RANGE=THISANDFUTURE (§3.8.4.4) extends the exception's scope to all
+    # subsequent occurrences. This graph does not model the RANGE parameter; the
+    # depends_on edges above assume single-occurrence identification. When
+    # THISANDFUTURE is present, the RRULE dependency is stronger: RRULE changes
+    # can alter which occurrences the exception covers. THISANDFUTURE is rarely
+    # implemented but is conformant per RFC 5545.
+    merge_safety: immutable  # Immutable within a VEVENT instance. Client may delete
+                             # the exception VEVENT and create a new one with a different
+                             # RECURRENCE-ID, but cannot change it in place.
+
+  ATTENDEE:
+    cardinality: set       # A VEVENT may have multiple ATTENDEEs
+    merge_op: conflict     # Scheduling side effects make union unsafe
+    requires:
+      - target: ORGANIZER
+        strength: must     # §3.6.1, §3.8.4.1
+    # Note: Changing ATTENDEE requires incrementing SEQUENCE (RFC 5546 §2.1.4).
+    # This is NOT modeled as an ATTENDEE depends_on SEQUENCE edge because the
+    # dependency direction is reversed: SEQUENCE depends on ATTENDEE (changing
+    # ATTENDEE makes SEQUENCE stale). This relationship is already captured by
+    # SEQUENCE.significant_properties: [dependent, scheduling] — any change to
+    # a scheduling-classified property (including ATTENDEE) is a significant
+    # revision requiring SEQUENCE increment.
+    merge_safety: scheduling
+    scheduling_fallback: dependent  # On servers without RFC 6638, ATTENDEE is just data
+                                    # with an ORGANIZER co-requirement; no iTIP side effects.
+
+  ORGANIZER:
+    cardinality: scalar
+    merge_safety: scheduling
+    scheduling_fallback: dependent  # On servers without RFC 6638, ORGANIZER is just data,
+                                    # but ATTENDEE requires ORGANIZER (§3.8.4.1). Removing
+                                    # ORGANIZER while ATTENDEE is present violates the
+                                    # requires edge regardless of scheduling support.
+
+  REQUEST-STATUS:
+    cardinality: scalar
+    merge_safety: scheduling  # iTIP response property, not user-editable
+    scheduling_fallback: safe  # On servers without RFC 6638, REQUEST-STATUS is absent.
+                               # If present, it is informational with no side effects.
+
+  SEQUENCE:
+    cardinality: scalar
+    auto_update: on_significant_change
+    merge_rule:
+      one_side_changed: PRESERVE  # If only one side changed significant properties,
+                                  # keep that side's SEQUENCE.
+      both_sides_changed: MAX_PLUS_ONE
+      neither_changed: MAX        # Blind MAX+1 on every merge causes escalation loops
+                                  # (see Outlook CalDAV Sync #463).
+    significant_properties: [dependent, scheduling]  # Changes to these merge_safety
+                                                      # categories constitute a "significant
+                                                      # revision." Implementations that adopt
+                                                      # the dependency edges without the merge
+                                                      # safety classification should substitute
+                                                      # their own criteria for "significant change."
+    # Note: merge_rule evaluation requires a full property diff BEFORE choosing the
+    # rule. The merge engine must first determine which properties changed on each
+    # side, classify them as significant or not, and only then select PRESERVE,
+    # MAX_PLUS_ONE, or MAX. This ordering dependency means SEQUENCE cannot be
+    # resolved until all other property merges are decided.
+    merge_safety: always_update
+
+  DTSTAMP:
+    cardinality: scalar
+    auto_update: on_any_change
+    merge_safety: always_update
+
+  LAST-MODIFIED:
+    cardinality: scalar
+    auto_update: on_any_change
+    merge_safety: always_update
+
+  # --- Safe properties: no cross-property dependencies ---
+
+  SUMMARY:
+    cardinality: scalar
+    merge_safety: safe
+  DESCRIPTION:
+    cardinality: scalar
+    merge_safety: safe
+  LOCATION:
+    cardinality: scalar
+    merge_safety: safe
+  CATEGORIES:
+    cardinality: set
+    merge_op: union        # Adding categories is additive
+    merge_safety: safe
+  URL:
+    cardinality: scalar
+    merge_safety: safe
+  COLOR:
+    cardinality: scalar
+    merge_safety: safe
+  PRIORITY:
+    cardinality: scalar
+    merge_safety: safe
+  GEO:
+    cardinality: scalar
+    merge_safety: safe
+  CLASS:
+    cardinality: scalar
+    merge_safety: safe
+  TRANSP:
+    cardinality: scalar
+    merge_safety: safe
+
+  STATUS:
+    cardinality: scalar
+    # STATUS has no structural cross-property dependencies in stored calendar objects.
+    # The STATUS→METHOD dependency exists only in iTIP messages (RFC 6047), which are
+    # out of scope for this per-VEVENT graph. A VEVENT with STATUS:CANCELLED and no
+    # METHOD is valid. However, STATUS interacts with user intent in ways that pure
+    # structural analysis misses: auto-merging STATUS:CANCELLED with a concurrent
+    # SUMMARY edit produces a cancelled event with a new title — the cancelling user
+    # did not intend for the event to be resurrected with modifications.
+    merge_safety: safe
+    merge_advisory: "STATUS:CANCELLED merged with other property changes is not a
+      protocol violation but is likely a user-intent conflict. A merge engine SHOULD
+      treat STATUS:CANCELLED as a signal to escalate to manual resolution rather than
+      auto-merge with concurrent edits to other properties."

@@ -1,0 +1,244 @@
+{
+  "_about": "RFC 5545 VEVENT Property Dependency Graph. Source: RFC5545_DEPENDENCY_GRAPH.md. License: CC-BY-4.0. Repository: https://github.com/iCalDAV/ical-dependency-graph",
+  "version": "1.0",
+  "scope": "VEVENT",
+  "spec_references": [
+    "RFC 5545 (iCalendar)",
+    "RFC 7986 (iCalendar Extensions)",
+    "RFC 5546 (iTIP)",
+    "RFC 6047 (iMIP)",
+    "RFC 6638 (CalDAV Scheduling)"
+  ],
+  "_schema": {
+    "edge_types": {
+      "depends_on": "B's interpretation requires A. Changing A makes B's cached result stale, but B's stored value is still syntactically valid.",
+      "derived_from": "B's value was computed from A at creation time. A can change afterward without requiring B to update.",
+      "requires": "A requires B to be present. A without B is a protocol violation.",
+      "mutually_exclusive_with": "A and B MUST NOT both be present.",
+      "type_consistency": "A and B must use the same value type (DATE or DATE-TIME). Bidirectional: listed once from the authoritative property (typically DTSTART).",
+      "computes_with": "A and B are used together in computation. Neither needs updating when the other changes."
+    },
+    "strength": {
+      "must": "RFC MUST/MUST NOT. Violation is a protocol error.",
+      "should": "RFC SHOULD/SHOULD NOT. Violation is suboptimal but conformant.",
+      "advisory": "Not a conformance requirement. Useful for warnings.",
+      "informational": "Annotation only. No conformance or warning implication."
+    },
+    "merge_safety": {
+      "safe": "No cross-property dependencies. Independent merge is always valid.",
+      "dependent": "Can be merged if graph validation passes.",
+      "scheduling": "Requires iTIP workflow (RFC 6638). Cannot be auto-merged. On servers without RFC 6638, see scheduling_fallback.",
+      "immutable": "Set once within a VEVENT instance. Never changed afterward.",
+      "always_update": "Automatically set on any edit. Not user-controlled."
+    },
+    "cardinality": {
+      "scalar": "Single value. Concurrent edits conflict (last-writer-wins or manual).",
+      "set": "Multiple values. merge_op determines how concurrent edits combine."
+    },
+    "merge_op": {
+      "union": "Merge by taking the union of both sides. Safe for additive changes.",
+      "conflict": "Concurrent set modifications require manual resolution."
+    },
+    "_fields": {
+      "merge_advisory": "Optional free text. Warnings about user-intent conflicts that are not protocol violations.",
+      "cross_vevent": "Optional boolean. True when the edge crosses VEVENT boundaries within a UID group.",
+      "scheduling_fallback": "Optional merge_safety value. Applies on servers without RFC 6638.",
+      "auto_update": "When the property is automatically set (on_significant_change or on_any_change).",
+      "merge_rule": "SEQUENCE-specific: how to resolve SEQUENCE during three-way merge.",
+      "significant_properties": "SEQUENCE-specific: which merge_safety categories constitute a significant revision.",
+      "internal_constraints": "Intra-value constraints (e.g., COUNT/UNTIL within RRULE).",
+      "_note": "Non-normative annotation. Consumers SHOULD ignore fields prefixed with underscore."
+    }
+  },
+  "properties": {
+    "UID": {
+      "cardinality": "scalar",
+      "merge_safety": "immutable",
+      "_note": "§3.8.4.7: MUST NOT change after initial creation. UID is the precondition for the entire merge operation — two VEVENTs with the same UID are candidates for merge."
+    },
+    "CREATED": {
+      "cardinality": "scalar",
+      "merge_safety": "immutable",
+      "_note": "§3.8.7.1: set at creation, never updated."
+    },
+    "DTSTART": {
+      "cardinality": "scalar",
+      "type_consistency": [
+        {"target": "DTEND", "strength": "must", "_note": "§3.6.1"},
+        {"target": "EXDATE", "strength": "must", "_note": "§3.8.5.1"},
+        {"target": "RDATE", "strength": "must", "_note": "§3.8.5.2"},
+        {"target": "UNTIL", "strength": "must", "_note": "§3.3.10"}
+      ],
+      "computes_with": [
+        {"target": "DURATION", "strength": "informational", "_note": "DTSTART + DURATION implies DTEND; DURATION stays unchanged."}
+      ],
+      "merge_safety": "dependent"
+    },
+    "DTEND": {
+      "cardinality": "scalar",
+      "mutually_exclusive_with": [
+        {"target": "DURATION", "strength": "must", "_note": "§3.6.1"}
+      ],
+      "type_consistency": [
+        {"target": "DTSTART", "strength": "must"}
+      ],
+      "merge_safety": "dependent"
+    },
+    "DURATION": {
+      "cardinality": "scalar",
+      "mutually_exclusive_with": [
+        {"target": "DTEND", "strength": "must", "_note": "§3.6.1"}
+      ],
+      "depends_on": [
+        {"target": "DTSTART", "strength": "must", "_note": "§3.8.2.5: if DTSTART is DATE, DURATION must be dur-day or dur-week (P1D, P2W), not time granularity (PT1H, PT30M)."}
+      ],
+      "merge_safety": "dependent"
+    },
+    "RRULE": {
+      "cardinality": "scalar",
+      "_note": "RFC 5545 §3.6.1 says SHOULD NOT occur more than once (not MUST NOT). Multiple RRULEs are conformant but rare. This graph models the common single-RRULE case.",
+      "depends_on": [
+        {"target": "DTSTART", "strength": "must", "_note": "§3.8.5.3: expansion uses DTSTART for BY* rules."}
+      ],
+      "internal_constraints": [
+        {"params": ["COUNT", "UNTIL"], "rule": "mutually_exclusive", "strength": "must", "_note": "§3.3.10: MUST NOT both appear in same recur value."}
+      ],
+      "merge_safety": "dependent"
+    },
+    "EXDATE": {
+      "cardinality": "set",
+      "merge_op": "union",
+      "_note": "EXDATE union is additive ONLY when no exception VEVENT exists for the same date. If local adds an EXDATE and remote creates an exception VEVENT (RECURRENCE-ID) for the same occurrence, union produces conflicting signals. A merge engine MUST check for corresponding exception VEVENTs before applying union.",
+      "depends_on": [
+        {"target": "RRULE", "strength": "advisory", "_note": "Authors' interpretation: an EXDATE for a date not in the recurrence set is a no-op, not a violation. §3.8.5.1 says 'limits the recurrence set' but does not address no-ops explicitly."}
+      ],
+      "type_consistency": [
+        {"target": "DTSTART", "strength": "must", "_note": "§3.8.5.1"}
+      ],
+      "merge_safety": "dependent"
+    },
+    "RDATE": {
+      "cardinality": "set",
+      "merge_op": "union",
+      "_note": "If local adds an RDATE and remote concurrently adds an EXDATE for the same date, union produces a structurally valid result (§3.8.5: recurrence set = (RRULE ∪ RDATE) - EXDATE, so EXDATE wins), but the RDATE-adding user's intent is silently overridden. A merge engine MAY surface this as a warning.",
+      "type_consistency": [
+        {"target": "DTSTART", "strength": "must", "_note": "§3.8.5.2"}
+      ],
+      "merge_safety": "dependent"
+    },
+    "VALARM": {
+      "cardinality": "set",
+      "merge_op": "conflict",
+      "_note": "VALARM is a sub-component, not a property. A full VALARM merge requires set-level comparison of sub-components. The YAML format deliberately omits conditional edge syntax — a merge engine should inspect each VALARM's TRIGGER RELATED parameter to determine which dependency applies.",
+      "depends_on": [
+        {"target": "DTSTART", "strength": "must", "_note": "§3.8.6.3: RELATED=START (default) triggers offset from DTSTART. Conditional: only alarms where RELATED=START or RELATED absent."},
+        {"target": "DTEND", "strength": "must", "_note": "§3.8.6.3: RELATED=END triggers offset from DTEND. Conditional: only alarms where RELATED=END."},
+        {"target": "DURATION", "strength": "must", "_note": "§3.8.6.3: when DTEND is absent, RELATED=END uses DTSTART+DURATION. Conditional: only when RELATED=END and DTEND is absent."}
+      ],
+      "merge_safety": "dependent"
+    },
+    "RECURRENCE-ID": {
+      "cardinality": "scalar",
+      "cross_vevent": true,
+      "_note": "RECURRENCE-ID lives on an exception VEVENT; RRULE and RDATE live on the master. The merge engine must operate on the full UID group. This graph does not model the RANGE=THISANDFUTURE parameter (§3.8.4.4), which extends the exception's scope to all subsequent occurrences — rarely implemented but conformant per RFC 5545.",
+      "derived_from": [
+        {"target": "DTSTART", "strength": "informational", "cross_vevent": true, "_note": "Value was computed from the original DTSTART at exception creation time. Changing master DTSTART does not require updating RECURRENCE-ID."}
+      ],
+      "depends_on": [
+        {"target": "RRULE", "strength": "must", "cross_vevent": true, "_note": "§3.8.4.4: value MUST be an instance in the recurrence set. If RRULE changes such that this RECURRENCE-ID no longer matches, the exception is semantically orphaned."},
+        {"target": "RDATE", "strength": "must", "cross_vevent": true, "_note": "Same §3.8.4.4 constraint; recurrence set includes RDATE (§3.8.5). Removing an RDATE orphans any RECURRENCE-ID that referenced that occurrence."}
+      ],
+      "merge_safety": "immutable"
+    },
+    "ATTENDEE": {
+      "cardinality": "set",
+      "merge_op": "conflict",
+      "_note": "Changing ATTENDEE requires incrementing SEQUENCE (RFC 5546 §2.1.4). This is captured by SEQUENCE.significant_properties, not as an explicit edge, because the dependency direction is SEQUENCE depends on ATTENDEE.",
+      "requires": [
+        {"target": "ORGANIZER", "strength": "must", "_note": "§3.6.1, §3.8.4.1"}
+      ],
+      "merge_safety": "scheduling",
+      "scheduling_fallback": "dependent"
+    },
+    "ORGANIZER": {
+      "cardinality": "scalar",
+      "merge_safety": "scheduling",
+      "scheduling_fallback": "dependent",
+      "_note": "On servers without RFC 6638, ORGANIZER is just data, but ATTENDEE requires ORGANIZER (§3.8.4.1). Removing ORGANIZER while ATTENDEE is present violates the requires edge regardless of scheduling support."
+    },
+    "REQUEST-STATUS": {
+      "cardinality": "scalar",
+      "merge_safety": "scheduling",
+      "scheduling_fallback": "safe",
+      "_note": "iTIP response property, not user-editable. On servers without RFC 6638, REQUEST-STATUS is absent or informational."
+    },
+    "SEQUENCE": {
+      "cardinality": "scalar",
+      "auto_update": "on_significant_change",
+      "merge_rule": {
+        "one_side_changed": "PRESERVE",
+        "both_sides_changed": "MAX_PLUS_ONE",
+        "neither_changed": "MAX",
+        "_note": "Blind MAX+1 on every merge causes escalation loops (see Outlook CalDAV Sync #463). merge_rule evaluation requires a full property diff BEFORE choosing the rule — SEQUENCE cannot be resolved until all other property merges are decided."
+      },
+      "significant_properties": ["dependent", "scheduling"],
+      "merge_safety": "always_update"
+    },
+    "DTSTAMP": {
+      "cardinality": "scalar",
+      "auto_update": "on_any_change",
+      "merge_safety": "always_update"
+    },
+    "LAST-MODIFIED": {
+      "cardinality": "scalar",
+      "auto_update": "on_any_change",
+      "merge_safety": "always_update"
+    },
+    "SUMMARY": {
+      "cardinality": "scalar",
+      "merge_safety": "safe"
+    },
+    "DESCRIPTION": {
+      "cardinality": "scalar",
+      "merge_safety": "safe"
+    },
+    "LOCATION": {
+      "cardinality": "scalar",
+      "merge_safety": "safe"
+    },
+    "CATEGORIES": {
+      "cardinality": "set",
+      "merge_op": "union",
+      "merge_safety": "safe"
+    },
+    "URL": {
+      "cardinality": "scalar",
+      "merge_safety": "safe"
+    },
+    "COLOR": {
+      "cardinality": "scalar",
+      "merge_safety": "safe"
+    },
+    "PRIORITY": {
+      "cardinality": "scalar",
+      "merge_safety": "safe"
+    },
+    "GEO": {
+      "cardinality": "scalar",
+      "merge_safety": "safe"
+    },
+    "CLASS": {
+      "cardinality": "scalar",
+      "merge_safety": "safe"
+    },
+    "TRANSP": {
+      "cardinality": "scalar",
+      "merge_safety": "safe"
+    },
+    "STATUS": {
+      "cardinality": "scalar",
+      "merge_safety": "safe",
+      "merge_advisory": "STATUS:CANCELLED merged with other property changes is not a protocol violation but is likely a user-intent conflict. A merge engine SHOULD treat STATUS:CANCELLED as a signal to escalate to manual resolution rather than auto-merge with concurrent edits to other properties."
+    }
+  }
+}
